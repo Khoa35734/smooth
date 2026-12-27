@@ -30,6 +30,8 @@ pub enum Msg {
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
+    AvailableInputs(Vec<smooth_core::ime::AvailableInput>),
+    InputMutated(bool, Vec<smooth_core::ime::InputMethod>),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
     Tray(os::tray::Event),
@@ -535,5 +537,33 @@ pub fn choose_icon(link: &Link, id: String) {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
         }
+    });
+}
+
+/// Loads all installed keyboard layouts and TSF keyboard TIPs away from the UI thread.
+pub fn available_inputs(link: &Link) {
+    let link = link.clone();
+    thread("ime-list", move || {
+        link.send(Msg::AvailableInputs(os::ime::available()));
+    });
+}
+
+/// Enables a keyboard layout or input method and returns the refreshed enabled list.
+pub fn add_input(link: &Link, id: String, target: isize) {
+    let link = link.clone();
+    thread("ime-add", move || {
+        let ok = os::ime::add(&id);
+        let list = os::ime::enabled(target);
+        link.send(Msg::InputMutated(ok, list));
+    });
+}
+
+/// Removes a keyboard layout or input method and returns the refreshed enabled list.
+pub fn remove_input(link: &Link, method: smooth_core::ime::InputMethod, fallback: Option<smooth_core::ime::InputMethod>, target: isize) {
+    let link = link.clone();
+    thread("ime-remove", move || {
+        let ok = os::ime::remove(&method, fallback.as_ref());
+        let list = os::ime::enabled(target);
+        link.send(Msg::InputMutated(ok, list));
     });
 }

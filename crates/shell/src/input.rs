@@ -465,6 +465,7 @@ impl App {
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) => self.act(Act::CloseWindow(w), at),
+                        Act::Toggle(What::Keyboard) => self.act(Act::NextInput, at),
                         _ => {}
                     },
                 }
@@ -647,6 +648,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Keyboard if self.st.adding_input => Some(Field::Keyboard),
             _ => None,
         }
     }
@@ -779,6 +781,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Keyboard => self.dirty |= topic::INPUT | topic::VIEW,
             _ => {}
         }
     }
@@ -801,10 +804,15 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Keyboard) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
+                    }
+                    Some(Field::Keyboard) => {
+                        self.st.adding_input = false;
+                        self.set_field(None);
+                        self.dirty |= topic::INPUT | topic::VIEW | topic::EDIT;
                     }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);

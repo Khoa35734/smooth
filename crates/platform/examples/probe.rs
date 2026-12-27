@@ -143,6 +143,18 @@ fn main() {
                 privacy::watch(show("in use"));
                 wait(200);
             }
+            "ime" => {
+                let en = ime::enabled(0);
+                println!("enabled ({}):", en.len());
+                for m in &en {
+                    println!("  [{}] {} | {} | hkl=0x{:X} | active={} | id={}", m.code, m.language, m.layout, m.profile.hkl(), m.active, m.id);
+                }
+                let av = ime::available();
+                println!("available: {} total", av.len());
+                for a in av.iter().filter(|a| a.code == "VIE" || a.code == "JPN").take(8) {
+                    println!("  [{}] {} | {} | tip={} | id={}", a.code, a.language, a.layout, a.is_tip, a.id);
+                }
+            }
             _ => println!("unknown"),
         }
         println!("   {:?}", t.elapsed());

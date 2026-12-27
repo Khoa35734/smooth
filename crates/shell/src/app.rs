@@ -339,6 +339,7 @@ impl App {
         }
         a.look();
         a.windows();
+        a.refresh_inputs();
         a.build()?;
         // take_over reserves space after asking Explorer to hide its bar. Reserving it
         // in build would queue a strip helper per screen ahead of that request.
@@ -767,6 +768,7 @@ impl App {
                     self.restyle();
                     self.wallpaper();
                 }
+                self.refresh_inputs();
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
@@ -822,6 +824,11 @@ impl App {
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
+        const LANGUAGE: u32 = 8;
+        if (code & 0x7fff) == LANGUAGE {
+            self.refresh_inputs();
+            return;
+        }
         if code == FLASH && self.pass_to(h) {
             return;
         }
@@ -910,8 +917,31 @@ impl App {
             self.st.active = h;
             self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
+            self.refresh_inputs();
         }
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
+    }
+    pub fn target_window(&self) -> isize {
+        let ours = |h: isize| self.screens.iter().any(|s| s.input == h);
+        if self.before != 0 && !ours(self.before) {
+            return self.before;
+        }
+        if self.st.active != 0 && !ours(self.st.active) {
+            return self.st.active;
+        }
+        let fg = wins::foreground();
+        if fg != 0 && !ours(fg) {
+            fg
+        } else {
+            0
+        }
+    }
+    pub fn refresh_inputs(&mut self) {
+        let list = os::ime::enabled(self.target_window());
+        if self.st.inputs != list {
+            self.st.inputs = list;
+            self.dirty |= topic::INPUT;
+        }
     }
 
     pub fn message(&mut self, m: Msg) {
@@ -973,6 +1003,19 @@ impl App {
                 if (st.mode, &st.plans) != (mode, &plans) {
                     (st.mode, st.plans) = (mode, plans);
                     self.dirty |= topic::POWER;
+                }
+            }
+            Msg::AvailableInputs(v) => {
+                st.available_inputs = v;
+                st.inputs_busy = false;
+                self.dirty |= topic::INPUT | topic::VIEW;
+            }
+            Msg::InputMutated(ok, v) => {
+                st.inputs_busy = false;
+                st.inputs = v;
+                self.dirty |= topic::INPUT | topic::VIEW;
+                if !ok {
+                    self.say(tr("Keyboard"), tr("That did not work"));
                 }
             }
             Msg::InUse(v) => {
@@ -1628,7 +1671,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Quick(_) | What::Keyboard => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1705,6 +1748,11 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
+            What::Keyboard => {
+                self.st.adding_input = false;
+                self.st.drafts.remove(&Field::Keyboard);
+                self.refresh_inputs();
+            }
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
@@ -1757,6 +1805,8 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
+        self.st.adding_input = false;
+        self.st.drafts.remove(&Field::Keyboard);
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }

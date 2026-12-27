@@ -203,6 +203,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
+        "keyboard" => What::Keyboard,
+        "keyboard-add" => {
+            st.adding_input = true;
+            What::Keyboard
+        }
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
@@ -673,6 +678,48 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
+    st.inputs = vec![
+        smooth_core::ime::InputMethod {
+            id: "0409:00000409".into(),
+            langid: 0x0409,
+            code: "ENG".into(),
+            language: "English (United States)".into(),
+            layout: "US".into(),
+            profile: smooth_core::ime::Profile::Layout { klid: 0x0409, hkl: 0x04090409 },
+            active: true,
+        },
+        smooth_core::ime::InputMethod {
+            id: "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628}".into(),
+            langid: 0x042A,
+            code: "VIE".into(),
+            language: "Vietnamese (Vietnam)".into(),
+            layout: "Vietnamese Telex".into(),
+            profile: smooth_core::ime::Profile::Tip { clsid: 1, profile: 2, hkl: 0x042A042A },
+            active: false,
+        },
+        smooth_core::ime::InputMethod {
+            id: "0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}{A76C93D9-5523-4E90-AAFA-4DB112F9AC76}".into(),
+            langid: 0x0411,
+            code: "JPN".into(),
+            language: "Japanese (Japan)".into(),
+            layout: "Microsoft IME".into(),
+            profile: smooth_core::ime::Profile::Tip { clsid: 3, profile: 4, hkl: 0x04110411 },
+            active: false,
+        },
+    ];
+    st.available_inputs = vec![
+        smooth_core::ime::AvailableInput {
+            id: "042A:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{591AE943-56BE-48F6-8966-06B43915CC5A}".into(),
+            langid: 0x042A,
+            code: "VIE".into(),
+            language: "Vietnamese (Vietnam)".into(),
+            layout: "Vietnamese Number Key-Based".into(),
+            is_tip: true,
+        },
+        smooth_core::ime::AvailableInput { id: "0412:00000412".into(), langid: 0x0412, code: "KOR".into(), language: "Korean (Korea)".into(), layout: "Microsoft IME".into(), is_tip: true },
+        smooth_core::ime::AvailableInput { id: "040C:0000040C".into(), langid: 0x040C, code: "FRA".into(), language: "French (France)".into(), layout: "French".into(), is_tip: false },
+        smooth_core::ime::AvailableInput { id: "0407:00000407".into(), langid: 0x0407, code: "DEU".into(), language: "German (Germany)".into(), layout: "German".into(), is_tip: false },
+    ];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st

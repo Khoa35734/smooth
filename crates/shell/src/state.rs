@@ -35,6 +35,7 @@ pub enum What {
     Update,
     Switcher,
     Quick(Quick),
+    Keyboard,
     Widget(Island),
     Weather,
     /// The windows of one app.
@@ -116,6 +117,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search when adding a keyboard layout or input method.
+    Keyboard,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -215,6 +218,11 @@ pub enum Act {
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
+    SelectInput(String),
+    NextInput,
+    OpenAddInput(bool),
+    AddInput(String),
+    RemoveInput(String),
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
@@ -381,6 +389,10 @@ pub struct State {
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
+    pub inputs: Vec<smooth_core::ime::InputMethod>,
+    pub available_inputs: Vec<smooth_core::ime::AvailableInput>,
+    pub adding_input: bool,
+    pub inputs_busy: bool,
     pub in_use: os::privacy::InUse,
 
     pub stats: os::stats::Stats,
@@ -471,6 +483,10 @@ impl State {
             screens: vec![],
             mode: None,
             plans: vec![],
+            inputs: vec![],
+            available_inputs: vec![],
+            adding_input: false,
+            inputs_busy: false,
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
@@ -518,6 +534,17 @@ impl State {
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
+    }
+    pub fn show_keyboard(&self) -> bool {
+        use smooth_core::config::KeyboardShows;
+        match self.cfg.bar.keyboard {
+            KeyboardShows::Never => false,
+            KeyboardShows::Always => !self.inputs.is_empty(),
+            KeyboardShows::Auto => self.inputs.len() >= 2,
+        }
+    }
+    pub fn active_input(&self) -> Option<&smooth_core::ime::InputMethod> {
+        smooth_core::ime::active(&self.inputs)
     }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;

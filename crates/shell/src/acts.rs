@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, ime, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -411,6 +411,60 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::SelectInput(id) => {
+                if let Some(im) = self.st.inputs.iter().find(|m| m.id == id).cloned() {
+                    let target = self.target_window();
+                    self.close(true);
+                    ime::activate(&im, target);
+                    for m in &mut self.st.inputs {
+                        m.active = m.id == im.id;
+                    }
+                    self.dirty |= topic::INPUT;
+                }
+            }
+            Act::NextInput => {
+                if let Some(next) = smooth_core::ime::next_id(&self.st.inputs).map(str::to_owned) {
+                    if let Some(im) = self.st.inputs.iter().find(|m| m.id == next).cloned() {
+                        ime::activate(&im, self.target_window());
+                        for m in &mut self.st.inputs {
+                            m.active = m.id == im.id;
+                        }
+                        self.dirty |= topic::INPUT;
+                    }
+                }
+            }
+            Act::OpenAddInput(on) => {
+                self.st.adding_input = on;
+                self.st.drafts.remove(&Field::Keyboard);
+                if on {
+                    if self.st.available_inputs.is_empty() && !self.st.inputs_busy {
+                        self.st.inputs_busy = true;
+                        jobs::available_inputs(&self.link);
+                    }
+                    self.set_field(Some(Field::Keyboard));
+                } else {
+                    self.set_field(None);
+                }
+                self.dirty |= topic::INPUT | topic::VIEW | topic::EDIT;
+            }
+            Act::AddInput(id) => {
+                self.st.adding_input = false;
+                self.st.drafts.remove(&Field::Keyboard);
+                self.set_field(None);
+                self.st.inputs_busy = true;
+                jobs::add_input(&self.link, id, self.target_window());
+                self.dirty |= topic::INPUT | topic::VIEW;
+            }
+            Act::RemoveInput(id) => {
+                if smooth_core::ime::can_remove(&self.st.inputs) {
+                    if let Some(im) = self.st.inputs.iter().find(|m| m.id == id).cloned() {
+                        let fallback = self.st.inputs.iter().find(|m| m.id != id).cloned();
+                        self.st.inputs_busy = true;
+                        jobs::remove_input(&self.link, im, fallback, self.target_window());
+                        self.dirty |= topic::INPUT;
+                    }
+                }
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();
@@ -533,6 +587,12 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Keyboard => {
+                if let Some(first) = smooth_core::ime::filter_available(&self.st.available_inputs, &self.st.inputs, &text).first() {
+                    let id = first.id.clone();
+                    self.act(Act::AddInput(id), At { monitor: self.st.monitor, slot: Slot::Pop, from: Rect::default(), x: 0.0, y: 0.0 });
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
