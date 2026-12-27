@@ -1053,6 +1053,32 @@ impl App {
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
+            Key::Input(back) => {
+                self.cancel(Tick::InputHide);
+                if self.st.inputs.len() < 2 {
+                    self.refresh_inputs();
+                }
+                let target = self.target_window();
+                if let Some(next) = smooth_core::ime::step_id(&self.st.inputs, if back { -1 } else { 1 }).map(str::to_owned) {
+                    if let Some(im) = self.st.inputs.iter().find(|m| m.id == next).cloned() {
+                        smooth_platform::ime::activate(&im, target);
+                        for m in &mut self.st.inputs {
+                            m.active = m.id == im.id;
+                        }
+                        self.dirty |= topic::INPUT;
+                    }
+                }
+                if self.panel() != Some(&What::Keyboard) || self.input_osd {
+                    self.show_keyboard_osd();
+                } else {
+                    self.dirty |= topic::INPUT;
+                }
+            }
+            Key::InputDone => {
+                if self.input_osd && self.panel() == Some(&What::Keyboard) && !self.st.adding_input {
+                    self.later(Tick::InputHide, 450);
+                }
+            }
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {

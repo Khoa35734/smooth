@@ -105,13 +105,20 @@ pub fn active(list: &[InputMethod]) -> Option<&InputMethod> {
     list.iter().find(|m| m.active).or_else(|| list.first())
 }
 
-/// The id of the input method after the active one (wrapping around), if cycling is possible.
-pub fn next_id(list: &[InputMethod]) -> Option<&str> {
+/// The id of the input method `delta` positions from the active one (wrapping around),
+/// if cycling is possible.
+pub fn step_id(list: &[InputMethod], delta: isize) -> Option<&str> {
     if list.len() < 2 {
         return None;
     }
     let cur = list.iter().position(|m| m.active).unwrap_or(0);
-    Some(&list[(cur + 1) % list.len()].id)
+    let idx = (cur as isize + delta).rem_euclid(list.len() as isize) as usize;
+    Some(&list[idx].id)
+}
+
+/// The id of the input method after the active one (wrapping around), if cycling is possible.
+pub fn next_id(list: &[InputMethod]) -> Option<&str> {
+    step_id(list, 1)
 }
 
 /// The last remaining input method must never be removed.
@@ -184,15 +191,20 @@ mod tests {
         let one = vec![sample("0409:00000409", "ENG", true)];
         assert_eq!(active(&one).unwrap().code, "ENG");
         assert_eq!(next_id(&one), None);
+        assert_eq!(step_id(&one, -1), None);
         assert!(!can_remove(&one));
 
         let three = vec![sample("0409:00000409", "ENG", false), sample("042A:0000042A", "VIE", true), sample("0411:TIP", "JPN", false)];
         assert!(can_remove(&three));
         assert_eq!(active(&three).unwrap().code, "VIE");
         assert_eq!(next_id(&three), Some("0411:TIP"));
+        assert_eq!(step_id(&three, -1), Some("0409:00000409"));
 
         let wrap = vec![sample("0409:00000409", "ENG", false), sample("042A:0000042A", "VIE", false), sample("0411:TIP", "JPN", true)];
         assert_eq!(next_id(&wrap), Some("0409:00000409"));
+
+        let wrap_back = vec![sample("0409:00000409", "ENG", true), sample("042A:0000042A", "VIE", false), sample("0411:TIP", "JPN", false)];
+        assert_eq!(step_id(&wrap_back, -1), Some("0411:TIP"));
     }
 
     #[test]

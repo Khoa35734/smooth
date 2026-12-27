@@ -412,6 +412,8 @@ impl App {
             }
             Act::Quit => self.quit(),
             Act::SelectInput(id) => {
+                self.input_osd = false;
+                self.cancel(Tick::InputHide);
                 if let Some(im) = self.st.inputs.iter().find(|m| m.id == id).cloned() {
                     let target = self.target_window();
                     self.close(true);
@@ -434,6 +436,10 @@ impl App {
                 }
             }
             Act::OpenAddInput(on) => {
+                if on {
+                    self.input_osd = false;
+                    self.cancel(Tick::InputHide);
+                }
                 self.st.adding_input = on;
                 self.st.drafts.remove(&Field::Keyboard);
                 if on {
@@ -456,6 +462,8 @@ impl App {
                 self.dirty |= topic::INPUT | topic::VIEW;
             }
             Act::RemoveInput(id) => {
+                self.input_osd = false;
+                self.cancel(Tick::InputHide);
                 if smooth_core::ime::can_remove(&self.st.inputs) {
                     if let Some(im) = self.st.inputs.iter().find(|m| m.id == id).cloned() {
                         let fallback = self.st.inputs.iter().find(|m| m.id != id).cloned();

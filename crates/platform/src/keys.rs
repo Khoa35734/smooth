@@ -24,6 +24,10 @@ pub enum Key {
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
+    /// Win+Space pressed; true goes backwards (Win+Shift+Space).
+    Input(bool),
+    /// Win released after cycling input methods with Win+Space.
+    InputDone,
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
@@ -44,6 +48,7 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+pub static INPUT: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -75,6 +80,8 @@ struct Machine {
     alt: bool,
     shift: bool,
     alt_kept: bool,
+    /// Win+Space has been pressed during this Win hold; releasing Win finishes cycling.
+    input_cycling: bool,
     /// Windows does not know that Win is down, see `On::deaf`.
     hidden: bool,
     down: [bool; 256],
@@ -94,6 +101,7 @@ impl Default for Machine {
             alt: false,
             shift: false,
             alt_kept: false,
+            input_cycling: false,
             hidden: false,
             down: [false; 256],
             eaten: [false; 256],
@@ -114,6 +122,7 @@ struct On {
     volume: bool,
     clips: bool,
     notes: bool,
+    input: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -207,7 +216,10 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
-                    if active && !self.used && (on.win || on.win_only || self.kept) {
+                    if std::mem::take(&mut self.input_cycling) {
+                        out.mask = true;
+                        out.key = Some(Key::InputDone);
+                    } else if active && !self.used && (on.win || on.win_only || self.kept) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
                         if !self.kept && !self.with {
@@ -280,10 +292,14 @@ impl Machine {
                     0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
+                    0x20 if on.input => Some(Key::Input(self.shift)),
                     _ => None,
                 };
                 if let Some(k) = k {
                     self.kept = true;
+                    if matches!(k, Key::Input(_)) {
+                        self.input_cycling = true;
+                    }
                     // At once: under load the release of Win may get to Windows without us.
                     return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
                 }
@@ -352,6 +368,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    input: INPUT.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -368,6 +385,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         SWITCHING.store(false, Relaxed);
                         if let Some(p) = post.as_ref() {
                             p(Key::SwitchDone);
+                        }
+                    }
+                    if m.input_cycling && !m.win && !held(VK_LWIN) && !held(VK_RWIN) {
+                        m.input_cycling = false;
+                        if let Some(p) = post.as_ref() {
+                            p(Key::InputDone);
                         }
                     }
                     let v = m.step(k.vkCode as u16, down, &on, k.time, injected);
@@ -436,7 +459,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, input: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -459,7 +482,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, input: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -508,7 +531,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, input: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -614,15 +637,28 @@ mod tests {
     #[test]
     fn deferred_win_and_injected_replay_for_win_space() {
         let no_win = Held { win: false, alt: false, shift: false, ctrl: false };
+
+        // Passthrough (input: false): system Win+Space opens and releasing Win neither masks nor opens Start.
+        let mut m = Machine::default();
+        let off = On { input: false, ..ALL };
+        assert_eq!(m.step(LWIN, true, &off, 0, false), Verdict::default());
+        m.agree(VK_SPACE.0, no_win, 110);
+        assert_eq!(m.step(VK_SPACE.0, true, &off, 110, false), Verdict::default());
+        // A downstream hook (e.g. PowerToys) re-injects Win down.
+        assert_eq!(m.step(LWIN, true, &off, 110, true), Verdict::default());
+        assert_eq!(m.step(LWIN, false, &off, 220, false), Verdict::default());
+        m.agree(VK_SPACE.0, no_win, 236);
+        assert_eq!(m.step(VK_SPACE.0, false, &off, 236, false), Verdict::default());
+
+        // Kept (input: true): Win+Space is swallowed and emits Key::Input(false); releasing Win emits InputDone.
         let mut m = Machine::default();
         assert_eq!(m.step(LWIN, true, &ALL, 0, false), Verdict::default());
         m.agree(VK_SPACE.0, no_win, 110);
-        assert_eq!(m.step(VK_SPACE.0, true, &ALL, 110, false), Verdict::default());
-        // A downstream hook (e.g. PowerToys) re-injects Win down.
+        assert_eq!(m.step(VK_SPACE.0, true, &ALL, 110, false), Verdict { swallow: true, mask: true, key: Some(Key::Input(false)) });
         assert_eq!(m.step(LWIN, true, &ALL, 110, true), Verdict::default());
-        assert_eq!(m.step(LWIN, false, &ALL, 220, false), Verdict::default());
+        assert_eq!(m.step(LWIN, false, &ALL, 220, false), Verdict { swallow: false, mask: true, key: Some(Key::InputDone) });
         m.agree(VK_SPACE.0, no_win, 236);
-        assert_eq!(m.step(VK_SPACE.0, false, &ALL, 236, false), Verdict::default());
+        assert_eq!(m.step(VK_SPACE.0, false, &ALL, 236, false), Verdict { swallow: true, mask: false, key: None });
     }
     #[test]
     fn deferred_win_and_injected_replay_for_win_v_passthrough_and_kept() {
@@ -732,8 +768,32 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]
+    fn win_space_cycles_inputs_and_releases_without_start() {
+        const SPACE: u16 = VK_SPACE.0;
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (SPACE, true), (SPACE, false), (SPACE, true), (SPACE, false), (LWIN, false)]);
+        assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Input(false)) });
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: None });
+        assert_eq!(v[3], Verdict { swallow: true, mask: true, key: Some(Key::Input(false)) });
+        assert_eq!(v[4], Verdict { swallow: true, mask: false, key: None });
+        assert_eq!(v[5], Verdict { swallow: false, mask: true, key: Some(Key::InputDone) });
+    }
+    #[test]
+    fn win_shift_space_cycles_backwards() {
+        const SPACE: u16 = VK_SPACE.0;
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (SPACE, true), (SPACE, false), (VK_LSHIFT.0, false), (LWIN, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::Input(true)) });
+        assert_eq!(v[3], Verdict { swallow: true, mask: false, key: None });
+        assert_eq!(v[5], Verdict { swallow: false, mask: true, key: Some(Key::InputDone) });
+    }
+    #[test]
+    fn win_space_stays_with_windows_when_disabled() {
+        const SPACE: u16 = VK_SPACE.0;
+        let v = run(&mut Machine::default(), &On { input: false, ..ALL }, &[(LWIN, true), (SPACE, true), (SPACE, false), (LWIN, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, ..ALL };
+        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, input: false, ..ALL };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }

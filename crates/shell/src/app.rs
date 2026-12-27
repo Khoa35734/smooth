@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Hide the keyboard popover opened by Win+Space after Win is released.
+    InputHide,
 }
 
 struct TrayMenu {
@@ -233,6 +235,8 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// True while the keyboard popover is acting as a non-focus-stealing Win+Space OSD.
+    pub input_osd: bool,
     quit: bool,
 }
 
@@ -330,6 +334,7 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            input_osd: false,
             quit: false,
         };
         a.tidy();
@@ -705,6 +710,12 @@ impl App {
                     self.thin_out();
                     self.gfx.trim();
                     util::give_back();
+                }
+            }
+            Tick::InputHide => {
+                if self.input_osd && self.panel() == Some(&What::Keyboard) && !self.st.adding_input {
+                    self.input_osd = false;
+                    self.close(false);
                 }
             }
             Tick::TrayClick => {
@@ -1362,6 +1373,8 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
+        let input = g.win_key && self.st.cfg.bar.keyboard != smooth_core::config::KeyboardShows::Never;
+        keys::INPUT.store(on && input, Relaxed);
         if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
@@ -1661,6 +1674,8 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.input_osd = false;
+        self.cancel(Tick::InputHide);
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1794,7 +1809,37 @@ impl App {
         }
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
+    /// Show the keyboard popover as a non-focus-stealing OSD when cycling with Win+Space.
+    pub fn show_keyboard_osd(&mut self) {
+        self.clear_tray_menu();
+        self.close_menu();
+        self.cancel(Tick::Unhover);
+        self.cancel(Tick::InputHide);
+        let monitor = self.here();
+        let from = self
+            .screen(monitor)
+            .and_then(|s| {
+                let bar = s.surface(Slot::Bar(Island::Status));
+                if let Some(bar) = bar {
+                    let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(What::Keyboard)));
+                    return Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)));
+                }
+                s.island(Island::Status).or_else(|| s.island(Island::Pill))
+            })
+            .unwrap_or(rect(0.0, 0.0, 0.0, 0.0));
+        self.shown.panel = Some(Panel { what: What::Keyboard, monitor, from });
+        self.shown.tip = None;
+        self.st.monitor = monitor;
+        self.soft = false;
+        self.input_osd = true;
+        self.st.adding_input = false;
+        self.st.drafts.remove(&Field::Keyboard);
+        self.set_field(None);
+        self.dirty |= topic::INPUT | topic::VIEW;
+    }
     pub fn close(&mut self, back: bool) {
+        self.input_osd = false;
+        self.cancel(Tick::InputHide);
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
